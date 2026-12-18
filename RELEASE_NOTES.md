@@ -1,9 +1,9 @@
 # Release Notes
 
-## Unreleased
+## 1.3.0 - 2026-12-18
 
 ### Performance
-Measured on a dossier-like report (logo in the header, page numbers, four A4 scans at 300 dpi, a 3,000-row table, 374 pages): 3.2 s → 0.46 s, 3.1 GB → 0.44 GB allocated and 1.4 GB → 0.35 GB peak memory. The pages are the same as before: identical content streams and image data.
+Measured on a dossier-like report (logo in the header, page numbers, four A4 scans at 300 dpi, a 3,000-row table, 374 pages): 3.2 s → 0.18 s, 3.1 GB → 0.42 GB allocated and 1.4 GB → 0.3 GB peak memory. The content of every page is the same as in 1.2.0; only colour JPEGs are now embedded as they are instead of re-encoded (see below).
 - The layout pass of auto-pagination measures on an `XGraphics` measure context instead of drawing every page into a throw-away `PdfDocument`, so nothing is drawn or encoded twice.
 - Images are read once per generation. Measuring reads only the size from the image header; the pixels are decoded once, when the PDF takes the image in, and released right after. Every use of the same `source` shares one image, so a logo in the header of every page is stored in the PDF once (it was stored once per page).
 - A colour JPEG (baseline or progressive, 8-bit, three components) goes into the PDF as it is, instead of being decoded and re-encoded at quality 75: no loss of quality and no decoding time (ten A4 scans: 850 ms → 85 ms). The PDF holds the JPEG at its own quality, so it can be larger or smaller than before; downscale or recompress scans before they go into a report to control the size. Greyscale, CMYK, 12-bit, lossless and arithmetic-coded JPEGs are re-encoded as before.
@@ -19,6 +19,11 @@ Measured on a dossier-like report (logo in the header, page numbers, four A4 sca
 
 ### Tests
 - Added `RenderingEfficiencyTests` (images stored once, image size without decoding, missing and invalid images, long tables over many pages, auto-pagination in landscape, wrapping against the old algorithm, `GenerateToFile` on failure) and escaping tests in `DataBinderTests`, a test that `TextMeasure` matches `MeasureString` exactly, `JpegPassThroughTests` for which JPEGs pass through unchanged, and `PagePlaceholderTests` for page numbers in body paragraphs (the tests see internals through `InternalsVisibleTo`).
+
+### Upgrade Notes
+- Backward compatible in the API; `TableRenderer.MeasureStart` is new.
+- A colour JPEG is now embedded as it is instead of re-encoded at quality 75. Pages look the same or better, but a PDF with high-quality scans can be larger than with 1.2.0; downscale or recompress scans before they go into a report to control the size.
+- `GenerateToFile` writes a temporary file in the folder of the output and moves it into place, so the process needs write access to that folder (as it already did to create the file).
 
 ## 1.2.0 - 2026-11-10
 
