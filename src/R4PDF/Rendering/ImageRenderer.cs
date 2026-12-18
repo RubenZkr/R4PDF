@@ -20,29 +20,39 @@ namespace R4PDF.Rendering;
 /// </summary>
 public class ImageRenderer
 {
-    private readonly Dictionary<string, XImage> _images = new();
+    /// <summary>
+    ///     The image of each source, or null for a PDF file. Looked up by reference first: a source is often
+    ///     a data URI of megabytes, shared by every copy of its element, and hashing it on every lookup cost
+    ///     more than drawing the image.
+    /// </summary>
+    private readonly Dictionary<string, XImage?> _imagesBySourceInstance = new(ReferenceEqualityComparer.Instance);
+
+    private readonly Dictionary<string, XImage?> _images = new();
 
     public double MeasureHeight(ImageElement element, double availableWidth)
     {
-        if (IsPdfFile(element.Source))
+        var image = GetImage(element.Source);
+        if (image == null)
         {
             using var form = XImage.FromFile(element.Source);
             return CalculateDimensions(form, element, availableWidth).Height;
         }
 
-        return CalculateDimensions(GetImage(element), element, availableWidth).Height;
+        return CalculateDimensions(image, element, availableWidth).Height;
     }
 
     public double Render(XGraphics gfx, ImageElement element, double x, double y, double availableWidth)
     {
+        var image = GetImage(element.Source);
+
         // A page of a PDF file (XPdfForm) is imported as a form; keep the per-use load it always had.
-        if (IsPdfFile(element.Source))
+        if (image == null)
         {
             using var form = XImage.FromFile(element.Source);
             return Draw(gfx, form, element, x, y, availableWidth);
         }
 
-        return Draw(gfx, GetImage(element), element, x, y, availableWidth);
+        return Draw(gfx, image, element, x, y, availableWidth);
     }
 
     private static double Draw(XGraphics gfx, XImage image, ImageElement element, double x, double y,
@@ -62,14 +72,18 @@ public class ImageRenderer
         return targetHeight;
     }
 
-    private XImage GetImage(ImageElement element)
+    private XImage? GetImage(string source)
     {
-        if (!_images.TryGetValue(element.Source, out var image))
+        if (_imagesBySourceInstance.TryGetValue(source, out var image))
+            return image;
+
+        if (!_images.TryGetValue(source, out image))
         {
-            image = XImage.FromImageSource(LazyImageSource.Create(element.Source));
-            _images[element.Source] = image;
+            image = IsPdfFile(source) ? null : XImage.FromImageSource(LazyImageSource.Create(source));
+            _images[source] = image;
         }
 
+        _imagesBySourceInstance[source] = image;
         return image;
     }
 

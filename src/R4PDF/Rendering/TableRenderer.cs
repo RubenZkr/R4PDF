@@ -372,7 +372,8 @@ public class TableRenderer
                     var segment = line[0];
                     gfx.DrawString(segment.Text, segment.Font, segment.Brush,
                         new XRect(left, lineTop, cell.TextWidth, lineHeight), format);
-                    lastLineEnd = left + gfx.MeasureString(segment.Text, segment.Font).Width;
+                    if (cellStyle?.Leader == true)
+                        lastLineEnd = left + TextMeasure.Width(gfx, segment.Text, segment.Font);
                 }
 
                 if (li == cell.Lines.Count - 1 && cellStyle?.Leader == true)
@@ -417,7 +418,7 @@ public class TableRenderer
     {
         var lineWidths = cell.Lines.Select(line => line.Sum(segment => segment.Text.Length == 0
             ? 0
-            : gfx.MeasureString(segment.Text, segment.Font).Width)).ToList();
+            : TextMeasure.Width(gfx, segment.Text, segment.Font))).ToList();
         if (lineWidths.All(lineWidth => lineWidth == 0))
             return;
 
@@ -461,8 +462,8 @@ public class TableRenderer
         var text = run.Text ?? string.Empty;
         var label = text.TrimStart();
         var gap = lines[^1].Count == 0 ? string.Empty : text[..(text.Length - label.Length)];
-        var gapWidth = gap.Length == 0 ? 0 : gfx.MeasureString(gap, font).Width;
-        var width = gfx.MeasureString(label, font).Width + ChipPaddingX * 2;
+        var gapWidth = gap.Length == 0 ? 0 : TextMeasure.Width(gfx, gap, font);
+        var width = TextMeasure.Width(gfx, label, font) + ChipPaddingX * 2;
 
         if (lineWidth + gapWidth + width > maxWidth && lines[^1].Count > 0)
         {
@@ -556,12 +557,12 @@ public class TableRenderer
                     if (text.Length == 0)
                         continue;
 
-                    var width = gfx.MeasureString(text, font).Width;
+                    var width = TextMeasure.Width(gfx, text, font);
                     if (lineWidth + width > maxWidth && lines[^1].Count > 0)
                     {
                         lines.Add(new List<Segment>());
                         text = text.TrimStart();
-                        width = gfx.MeasureString(text, font).Width;
+                        width = TextMeasure.Width(gfx, text, font);
                         lineWidth = 0;
                     }
 

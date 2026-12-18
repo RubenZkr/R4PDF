@@ -318,6 +318,29 @@ public class RenderingEfficiencyTests
     }
 
     [Fact]
+    public void TextMeasure_IsExactlyTheWidthOfMeasureString()
+    {
+        var random = new Random(11);
+        const string characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,;:-_/\\()€éëüßøÆ—“”漢字";
+        using var gfx = XGraphics.CreateMeasureContext(new XSize(595, 842), XGraphicsUnit.Point, XPageDirection.Downwards);
+
+        foreach (var family in new[] { FontFamilies.Helvetica, FontFamilies.Verdana, FontFamilies.Calibri })
+        foreach (var style in new[] { XFontStyle.Regular, XFontStyle.Bold, XFontStyle.Italic, XFontStyle.BoldItalic })
+        foreach (var size in new[] { 7.5, 10, 13.3 })
+        {
+            var font = new XFont(family, size, style);
+            for (var sample = 0; sample < 50; sample++)
+            {
+                var text = new string(Enumerable.Range(0, 1 + random.Next(40))
+                    .Select(_ => characters[random.Next(characters.Length)]).ToArray()) + (sample % 10 == 0 ? "😀" : "");
+                Assert.Equal(gfx.MeasureString(text, font).Width, TextMeasure.Width(gfx, text, font));
+            }
+
+            Assert.Equal(gfx.MeasureString("a\tb\nlonger line", font).Width, TextMeasure.Width(gfx, "a\tb\nlonger line", font));
+        }
+    }
+
+    [Fact]
     public void GenerateToFile_WritesThePdf_AndAFailureKeepsTheOldFile()
     {
         var directory = Directory.CreateTempSubdirectory("r4pdf-").FullName;

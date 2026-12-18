@@ -55,12 +55,12 @@ internal static class TextWrapper
 
         foreach (var word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
-            var wordWidth = gfx.MeasureString(word, font).Width;
+            var wordWidth = TextMeasure.Width(gfx, word, font);
 
             if (line.Length > 0)
             {
                 if (spaceWidth < 0)
-                    spaceWidth = gfx.MeasureString(" ", font).Width;
+                    spaceWidth = TextMeasure.Width(gfx, " ", font);
 
                 var width = lineWidth + spaceWidth + wordWidth;
                 var fits = Math.Abs(width - maxWidth) > EdgeTolerance
@@ -87,7 +87,7 @@ internal static class TextWrapper
 
             var rest = BreakWord(gfx, word, font, maxWidth, lines);
             line.Append(rest);
-            lineWidth = gfx.MeasureString(rest, font).Width;
+            lineWidth = TextMeasure.Width(gfx, rest, font);
         }
 
         if (line.Length > 0)
@@ -135,6 +135,6 @@ internal static class TextWrapper
 
     private static bool Fits(XGraphics gfx, string text, XFont font, double maxWidth)
     {
-        return gfx.MeasureString(text, font).Width <= maxWidth;
+        return TextMeasure.Width(gfx, text, font) <= maxWidth;
     }
 }
