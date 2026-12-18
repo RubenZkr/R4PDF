@@ -6,16 +6,18 @@
 Measured on a dossier-like report (logo in the header, page numbers, four A4 scans at 300 dpi, a 3,000-row table, 374 pages): 3.2 s → 0.46 s, 3.1 GB → 0.44 GB allocated and 1.4 GB → 0.35 GB peak memory. The pages are the same as before: identical content streams and image data.
 - The layout pass of auto-pagination measures on an `XGraphics` measure context instead of drawing every page into a throw-away `PdfDocument`, so nothing is drawn or encoded twice.
 - Images are read once per generation. Measuring reads only the size from the image header; the pixels are decoded once, when the PDF takes the image in, and released right after. Every use of the same `source` shares one image, so a logo in the header of every page is stored in the PDF once (it was stored once per page).
+- A colour JPEG (baseline or progressive, 8-bit, three components) goes into the PDF as it is, instead of being decoded and re-encoded at quality 75: no loss of quality and no decoding time (ten A4 scans: 850 ms → 85 ms). The PDF holds the JPEG at its own quality, so it can be larger or smaller than before; downscale or recompress scans before they go into a report to control the size. Greyscale, CMYK, 12-bit, lossless and arithmetic-coded JPEGs are re-encoded as before.
 - Long tables: rows are laid out once per pass (measuring and drawing a row share the layout), the parts of a split table share their rows instead of copying every remaining row on every page, and `keepWithNext` before a table measures only the start of the table. Fonts and brushes are made once per generation instead of once per cell.
 - Word wrapping measures every word once and adds up the widths instead of measuring the whole line after every word; a line that comes within rounding of the edge is still measured as a whole, so the lines are the same.
 - `GenerateToFile` writes straight to the file instead of through a byte array. It writes next to the target and moves the file into place when it is complete, so a failed generation leaves no half-written file and keeps an existing one.
 
 ### Fixes
 - With auto-pagination, `{pageNumber}` and `{pageCount}` in a paragraph in the body showed "1" on every page: the layout pass filled them in as page 1 of 1 and kept that text. A paragraph now shows the page it starts on and the real page count. Because the count is only known at the end, a template that shows `{pageCount}` in a body paragraph is laid out a second time with the count found; other templates are laid out once, as before. A paragraph that moves to the next page as a whole takes the number of that page; the rest of a paragraph split over pages keeps the number of its first page.
+- A re-encoded image is always a colour JPEG. ImageSharp kept the colour type of the source, so a greyscale JPEG went into the PDF with one component while the PDF declares it DeviceRGB.
 - Data binding escapes text values for JSON: a quote, backslash or newline in the data no longer breaks the template, and data can no longer add elements to it.
 
 ### Tests
-- Added `RenderingEfficiencyTests` (images stored once, image size without decoding, missing and invalid images, long tables over many pages, auto-pagination in landscape, wrapping against the old algorithm, `GenerateToFile` on failure) and escaping tests in `DataBinderTests`, and `PagePlaceholderTests` for page numbers in body paragraphs (the tests see internals through `InternalsVisibleTo`).
+- Added `RenderingEfficiencyTests` (images stored once, image size without decoding, missing and invalid images, long tables over many pages, auto-pagination in landscape, wrapping against the old algorithm, `GenerateToFile` on failure) and escaping tests in `DataBinderTests`, `JpegPassThroughTests` for which JPEGs pass through unchanged, and `PagePlaceholderTests` for page numbers in body paragraphs (the tests see internals through `InternalsVisibleTo`).
 
 ## 1.2.0 - 2026-11-10
 

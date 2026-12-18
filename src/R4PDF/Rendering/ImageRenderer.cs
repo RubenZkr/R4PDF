@@ -103,19 +103,23 @@ public class ImageRenderer
 
     /// <summary>
     ///     An image source that knows its size from the header of the file and decodes the pixels only
-    ///     when PdfSharpCore asks for them, releasing them right after. It encodes the image the way
-    ///     PdfSharpCore's own ImageSharp source does: a PNG as a 32-bit bitmap (kept lossless, with its
-    ///     transparency), anything else as a JPEG of quality 75.
+    ///     when PdfSharpCore asks for them, releasing them right after. A PNG becomes a 32-bit bitmap (kept
+    ///     lossless, with its transparency), as with PdfSharpCore's own ImageSharp source. A colour JPEG goes
+    ///     into the PDF as it is: no decoding, no loss and no time spent. Anything else is re-encoded as a
+    ///     JPEG of quality 75, as PdfSharpCore does.
     /// </summary>
     private sealed class LazyImageSource : ImageSource.IImageSource
     {
         private const int JpegQuality = 75;
 
         private readonly Func<Stream> _open;
+        private readonly bool _passThrough;
 
-        private LazyImageSource(Func<Stream> open, string name, int width, int height, bool transparent)
+        private LazyImageSource(Func<Stream> open, string name, int width, int height, bool transparent,
+            bool passThrough)
         {
             _open = open;
+            _passThrough = passThrough;
             Name = name;
             Width = width;
             Height = height;
@@ -161,15 +165,28 @@ public class ImageRenderer
             if (info == null || format == null)
                 throw new FormatException("Unsupported or invalid image data.");
 
+            var passThrough = false;
+            if (format is JpegFormat)
+                using (var stream = open())
+                    passThrough = JpegPassThrough.CanPassThrough(stream);
+
             return new LazyImageSource(open, "*" + Guid.NewGuid().ToString("B"), info.Width, info.Height,
-                format is PngFormat);
+                format is PngFormat, passThrough);
         }
 
         public void SaveAsJpeg(MemoryStream ms)
         {
             using var stream = _open();
+            if (_passThrough)
+            {
+                stream.CopyTo(ms);
+                return;
+            }
+
             using var image = Image.Load<Rgb24>(stream);
-            image.SaveAsJpeg(ms, new JpegEncoder { Quality = JpegQuality });
+            // Always a colour JPEG: the PDF stores it as DeviceRGB. Without a colour type ImageSharp keeps
+            // the one of the source, and a greyscale JPEG stayed a one-component JPEG labelled RGB.
+            image.SaveAsJpeg(ms, new JpegEncoder { Quality = JpegQuality, ColorType = JpegColorType.YCbCrRatio420 });
         }
 
         public void SaveAsPdfBitmap(MemoryStream ms)
@@ -177,6 +194,67 @@ public class ImageRenderer
             using var stream = _open();
             using var image = Image.Load<Rgba32>(stream);
             image.Save(ms, new BmpEncoder { BitsPerPixel = BmpBitsPerPixel.Pixel32 });
+        }
+    }
+}
+
+/// <summary>Which JPEGs go into the PDF as they are.</summary>
+internal static class JpegPassThrough
+{
+    /// <summary>
+    ///     Whether a JPEG can go into the PDF unchanged. PdfSharpCore stores every JPEG with the colour
+    ///     space DeviceRGB, so only a JPEG with three components (YCbCr, or RGB with an Adobe marker that
+    ///     says so) of 8 bits is passed through, and only a baseline or progressive one, which every PDF
+    ///     reader decodes. Greyscale, CMYK, 12-bit, lossless and arithmetic-coded JPEGs are re-encoded.
+    /// </summary>
+    internal static bool CanPassThrough(Stream jpeg)
+    {
+        if (jpeg.ReadByte() != 0xFF || jpeg.ReadByte() != 0xD8)
+            return false;
+
+        while (true)
+        {
+            var b = jpeg.ReadByte();
+            if (b < 0)
+                return false;
+            if (b != 0xFF)
+                continue;
+
+            int marker;
+            do marker = jpeg.ReadByte();
+            while (marker == 0xFF);
+
+            if (marker < 0 || marker == 0xD9 || marker == 0xDA)
+                return false; // end of image or start of scan before a frame header
+            if (marker == 0x00 || marker == 0x01 || marker is >= 0xD0 and <= 0xD7)
+                continue; // no length follows
+
+            var high = jpeg.ReadByte();
+            var low = jpeg.ReadByte();
+            if (high < 0 || low < 0)
+                return false;
+            var length = (high << 8) | low;
+            if (length < 2)
+                return false;
+
+            if (marker is 0xC0 or 0xC1 or 0xC2)
+            {
+                var header = new byte[6];
+                if (jpeg.Read(header, 0, 6) != 6)
+                    return false;
+
+                var precision = header[0];
+                var height = (header[1] << 8) | header[2];
+                var components = header[5];
+                return precision == 8 && height > 0 && components == 3;
+            }
+
+            if (marker is >= 0xC3 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)
+                return false; // lossless, hierarchical or arithmetic-coded frame
+
+            for (var skip = length - 2; skip > 0; skip--)
+                if (jpeg.ReadByte() < 0)
+                    return false;
         }
     }
 }
