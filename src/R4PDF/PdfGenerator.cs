@@ -3,6 +3,7 @@ using PdfSharpCore.Drawing;
 using PdfSharpCore.Pdf;
 using R4PDF.Exceptions;
 using R4PDF.Models;
+using R4PDF.Models.Elements;
 using R4PDF.Parsing;
 using R4PDF.Rendering;
 
@@ -205,7 +206,41 @@ public class PdfGenerator
         return recorder.Anchors;
     }
 
-    private static List<PageDefinition> MaterializeAutoPaginatedPages(PdfTemplate template, PageRenderer pageRenderer)
+    /// <summary>
+    ///     Splits the pages over as many pages as their content needs. A paragraph in the body is laid out
+    ///     with its <c>{pageNumber}</c> and <c>{pageCount}</c> filled in, because they change the width of
+    ///     its lines; the page number is that of the page the paragraph starts on. The page count is only
+    ///     known at the end, so when a body paragraph shows it, the pages are laid out again with the count
+    ///     found, until the count no longer changes.
+    /// </summary>
+    internal static List<PageDefinition> MaterializeAutoPaginatedPages(PdfTemplate template, PageRenderer pageRenderer)
+    {
+        // A count that keeps changing (the longer number wraps a line onto a new page, the shorter one
+        // not) cannot settle; after a few passes the last count is kept.
+        const int maxPasses = 4;
+
+        var pageCount = template.Pages.Count;
+        var pages = MaterializeAutoPaginatedPages(template, pageRenderer, pageCount);
+        if (!BodyParagraphShowsPageCount(template))
+            return pages;
+
+        for (var pass = 1; pass < maxPasses && pages.Count != pageCount; pass++)
+        {
+            pageCount = pages.Count;
+            pages = MaterializeAutoPaginatedPages(template, pageRenderer, pageCount);
+        }
+
+        return pages;
+    }
+
+    private static bool BodyParagraphShowsPageCount(PdfTemplate template)
+    {
+        return template.Pages.Any(page => page.Body.Elements.Any(element =>
+            element is ParagraphElement paragraph && paragraph.Content.Contains(Placeholders.PageCount)));
+    }
+
+    private static List<PageDefinition> MaterializeAutoPaginatedPages(PdfTemplate template, PageRenderer pageRenderer,
+        int pageCount)
     {
         var materialized = new List<PageDefinition>();
         var workPages = template.Pages.Select(ClonePageDefinition).ToList();
@@ -226,7 +261,8 @@ public class PdfGenerator
             // does nothing, so images are not encoded and nothing is kept for pages that are thrown away.
             using var layoutGfx = XGraphics.CreateMeasureContext(GetPageSize(settings), XGraphicsUnit.Point,
                 XPageDirection.Downwards);
-            var layout = pageRenderer.RenderWithAutoPagination(layoutGfx, sourcePage, template.Settings, 1, 1, auto);
+            var layout = pageRenderer.RenderWithAutoPagination(layoutGfx, sourcePage, template.Settings,
+                materialized.Count + 1, pageCount, auto);
             materialized.Add(layout.RenderedPage);
 
             if (layout.OverflowBody == null)

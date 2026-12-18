@@ -215,7 +215,9 @@ public class PageRenderer
 
                     if (splitResult.Remainder != null)
                     {
-                        overflow.Add(splitResult.Remainder);
+                        // A paragraph that moves as a whole keeps its placeholders, to be filled in on the
+                        // page it lands on; the rest of a split one keeps the numbers of its first page.
+                        overflow.Add(splitResult.RenderedPart == null ? paragraph : splitResult.Remainder);
                         AppendRemainingOverflow(section, i + 1, overflow);
                         i = section.Elements.Count;
                     }

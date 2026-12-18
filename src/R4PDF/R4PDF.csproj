@@ -30,4 +30,8 @@
         <PackageReference Include="SixLabors.ImageSharp" Version="2.1.13"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="R4PDF.Tests"/>
+    </ItemGroup>
+
 </Project>
