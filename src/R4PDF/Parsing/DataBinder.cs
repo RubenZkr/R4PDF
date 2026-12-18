@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -5,6 +6,8 @@ namespace R4PDF.Parsing;
 
 /// <summary>
 ///     Resolves ${path.to.value} placeholders in a JSON template string using values from a data JSON object.
+///     A text value is escaped for a JSON string, so a quote, backslash or newline in the data stays text
+///     and cannot break the template or add elements to it.
 /// </summary>
 public static partial class DataBinder
 {
@@ -40,7 +43,7 @@ public static partial class DataBinder
 
         return current.ValueKind switch
         {
-            JsonValueKind.String => current.GetString(),
+            JsonValueKind.String => JsonEncodedText.Encode(current.GetString()!, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString(),
             JsonValueKind.Number => current.GetRawText(),
             JsonValueKind.True => "true",
             JsonValueKind.False => "false",

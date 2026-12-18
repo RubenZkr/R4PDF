@@ -114,8 +114,7 @@ public class PdfGenerator
     /// </summary>
     public void GenerateToFile(PdfTemplate template, string outputPath)
     {
-        var bytes = Generate(template);
-        File.WriteAllBytes(outputPath, bytes);
+        WriteFile(outputPath, stream => GenerateToStream(template, stream));
     }
 
     /// <summary>
@@ -131,8 +130,30 @@ public class PdfGenerator
     /// </summary>
     public void GenerateToFile(string templateJson, string? dataJson, string outputPath)
     {
-        var bytes = Generate(templateJson, dataJson);
-        File.WriteAllBytes(outputPath, bytes);
+        WriteFile(outputPath, stream => GenerateToStream(templateJson, dataJson, stream));
+    }
+
+    /// <summary>
+    ///     Writes the PDF straight to a file next to the output and moves it into place when it is
+    ///     complete, so a failed generation leaves no half-written file and keeps an existing one.
+    /// </summary>
+    private static void WriteFile(string outputPath, Action<Stream> generate)
+    {
+        var fullPath = Path.GetFullPath(outputPath);
+        var tempPath = Path.Combine(Path.GetDirectoryName(fullPath)!, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                generate(stream);
+
+            File.Move(tempPath, fullPath, true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+            throw;
+        }
     }
 
     private static IReadOnlyList<PdfAnchor> Generate(Func<IReadOnlyList<PdfAnchor>> render)
@@ -201,11 +222,10 @@ public class PdfGenerator
             var settings = sourcePage.Settings ?? template.Settings;
             var auto = settings.AutoPagination;
 
-            using var layoutDocument = new PdfDocument();
-            var layoutPage = layoutDocument.AddPage();
-            ConfigurePage(layoutPage, settings);
-
-            using var layoutGfx = XGraphics.FromPdfPage(layoutPage);
+            // Lay the page out on a measure context: it measures text like a PDF page, but drawing on it
+            // does nothing, so images are not encoded and nothing is kept for pages that are thrown away.
+            using var layoutGfx = XGraphics.CreateMeasureContext(GetPageSize(settings), XGraphicsUnit.Point,
+                XPageDirection.Downwards);
             var layout = pageRenderer.RenderWithAutoPagination(layoutGfx, sourcePage, template.Settings, 1, 1, auto);
             materialized.Add(layout.RenderedPage);
 
@@ -288,6 +308,14 @@ public class PdfGenerator
         }
 
         return document;
+    }
+
+    /// <summary>The size in points of a page with these settings, as <see cref="ConfigurePage" /> sets it up.</summary>
+    private static XSize GetPageSize(PageSettings settings)
+    {
+        var page = new PdfPage();
+        ConfigurePage(page, settings);
+        return new XSize(page.Width.Point, page.Height.Point);
     }
 
     private static void ConfigurePage(PdfPage page, PageSettings settings)

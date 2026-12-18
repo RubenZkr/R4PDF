@@ -184,7 +184,7 @@ public class PageRenderer
 
             if (availableHeight <= 0)
             {
-                overflow.Add(element.Clone());
+                overflow.Add(element);
                 AppendRemainingOverflow(section, i + 1, overflow);
                 break;
             }
@@ -192,7 +192,7 @@ public class PageRenderer
             if (element.KeepWithNext && bodyConsumedAnyContent
                 && KeepWithNextHeight(gfx, section.Elements, i, contentWidth, pageNumber, pageCount) > availableHeight)
             {
-                overflow.Add(element.Clone());
+                overflow.Add(element);
                 AppendRemainingOverflow(section, i + 1, overflow);
                 break;
             }
@@ -208,14 +208,14 @@ public class PageRenderer
 
                     if (splitResult.RenderedPart != null)
                     {
-                        rendered.Add(splitResult.RenderedPart.Clone());
+                        rendered.Add(splitResult.RenderedPart);
                         totalHeight += splitResult.HeightUsed;
                         bodyConsumedAnyContent = true;
                     }
 
                     if (splitResult.Remainder != null)
                     {
-                        overflow.Add(splitResult.Remainder.Clone());
+                        overflow.Add(splitResult.Remainder);
                         AppendRemainingOverflow(section, i + 1, overflow);
                         i = section.Elements.Count;
                     }
@@ -229,14 +229,14 @@ public class PageRenderer
 
                     if (splitResult.RenderedPart != null)
                     {
-                        rendered.Add(splitResult.RenderedPart.Clone());
+                        rendered.Add(splitResult.RenderedPart);
                         totalHeight += splitResult.HeightUsed;
                         bodyConsumedAnyContent = true;
                     }
 
                     if (splitResult.Remainder != null)
                     {
-                        overflow.Add(splitResult.Remainder.Clone());
+                        overflow.Add(splitResult.Remainder);
                         AppendRemainingOverflow(section, i + 1, overflow);
                         i = section.Elements.Count;
                     }
@@ -248,14 +248,14 @@ public class PageRenderer
                     var elementHeight = MeasureElementHeight(gfx, element, contentWidth, pageNumber, pageCount);
                     if (elementHeight > availableHeight)
                     {
-                        overflow.Add(element.Clone());
+                        overflow.Add(element);
                         AppendRemainingOverflow(section, i + 1, overflow);
                         i = section.Elements.Count;
                         break;
                     }
 
                     totalHeight += RenderElement(gfx, element, x, y + totalHeight, contentWidth, pageNumber, pageCount);
-                    rendered.Add(element.Clone());
+                    rendered.Add(element);
                     bodyConsumedAnyContent = true;
                     break;
                 }
@@ -278,7 +278,9 @@ public class PageRenderer
             height += MeasureHeights(gfx, elements[next], contentWidth, pageNumber, pageCount).Full;
 
         if (next < elements.Count)
-            height += MeasureHeights(gfx, elements[next], contentWidth, pageNumber, pageCount).Start;
+            height += elements[next] is TableElement table
+                ? _tableRenderer.MeasureStart(gfx, table, _styleResolver.Resolve(table), contentWidth)
+                : MeasureHeights(gfx, elements[next], contentWidth, pageNumber, pageCount).Start;
 
         return height;
     }
@@ -299,10 +301,15 @@ public class PageRenderer
         }
     }
 
+    /// <summary>
+    ///     Moves the elements after <paramref name="startIndex" /> to the next page. Elements are moved, not
+    ///     copied: the body being laid out belongs to this layout pass (it starts as a copy of the template),
+    ///     each element ends up on one page, and rendering never changes an element.
+    /// </summary>
     private static void AppendRemainingOverflow(SectionDefinition section, int startIndex, List<PdfElement> overflow)
     {
         for (var j = startIndex; j < section.Elements.Count; j++)
-            overflow.Add(section.Elements[j].Clone());
+            overflow.Add(section.Elements[j]);
     }
 
     private double MeasureElementHeight(XGraphics gfx, PdfElement element, double contentWidth, int pageNumber,

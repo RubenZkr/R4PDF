@@ -35,27 +35,63 @@ internal static class TextWrapper
         return lines;
     }
 
+    /// <summary>
+    ///     How close to the edge a summed width must come before the line is measured as a whole; far
+    ///     above the rounding of a sum, far below anything visible.
+    /// </summary>
+    private const double EdgeTolerance = 1e-6;
+
+    /// <summary>
+    ///     Breaks a paragraph into lines. The width of a line is the sum of its words and the spaces
+    ///     between them, each measured once: PdfSharpCore measures a string as the sum of its characters
+    ///     (no kerning), so this is the width of the whole line. Only when a line comes within rounding
+    ///     of the edge is it measured as a whole, so the lines are exactly those of measuring every line.
+    /// </summary>
     private static void WrapParagraph(XGraphics gfx, string paragraph, XFont font, double maxWidth, List<string> lines)
     {
-        var currentLine = string.Empty;
+        var line = new System.Text.StringBuilder();
+        var lineWidth = 0d;
+        var spaceWidth = -1d;
 
         foreach (var word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
-            var testLine = currentLine.Length == 0 ? word : $"{currentLine} {word}";
-            if (Fits(gfx, testLine, font, maxWidth))
+            var wordWidth = gfx.MeasureString(word, font).Width;
+
+            if (line.Length > 0)
             {
-                currentLine = testLine;
+                if (spaceWidth < 0)
+                    spaceWidth = gfx.MeasureString(" ", font).Width;
+
+                var width = lineWidth + spaceWidth + wordWidth;
+                var fits = Math.Abs(width - maxWidth) > EdgeTolerance
+                    ? width <= maxWidth
+                    : Fits(gfx, $"{line} {word}", font, maxWidth);
+                if (fits)
+                {
+                    line.Append(' ').Append(word);
+                    lineWidth = width;
+                    continue;
+                }
+
+                lines.Add(line.ToString());
+                line.Clear();
+                lineWidth = 0;
+            }
+
+            if (wordWidth <= maxWidth)
+            {
+                line.Append(word);
+                lineWidth = wordWidth;
                 continue;
             }
 
-            if (currentLine.Length > 0)
-                lines.Add(currentLine);
-
-            currentLine = BreakWord(gfx, word, font, maxWidth, lines);
+            var rest = BreakWord(gfx, word, font, maxWidth, lines);
+            line.Append(rest);
+            lineWidth = gfx.MeasureString(rest, font).Width;
         }
 
-        if (currentLine.Length > 0)
-            lines.Add(currentLine);
+        if (line.Length > 0)
+            lines.Add(line.ToString());
     }
 
     /// <summary>

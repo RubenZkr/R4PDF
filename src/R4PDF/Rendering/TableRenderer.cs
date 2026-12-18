@@ -48,6 +48,20 @@ public class TableRenderer
         return (full, start);
     }
 
+    /// <summary>
+    ///     The height of the start of the table (the header and the first row), without measuring the
+    ///     rest; see <see cref="Measure" />.
+    /// </summary>
+    public double MeasureStart(XGraphics gfx, TableElement table, ResolvedStyle style, double availableWidth)
+    {
+        if (table.Columns.Count == 0)
+            return 0;
+
+        var columnWidths = CalculateColumnWidths(table, availableWidth);
+        var headerHeight = table.ShowHeader ? MeasureHeaderHeight(gfx, table, columnWidths) : 0;
+        return headerHeight + (table.Rows.Count > 0 ? MeasureDataRowHeight(gfx, table, table.Rows[0], columnWidths, style) : 0);
+    }
+
     public SplitRenderResult RenderWithContinuation(XGraphics gfx, TableElement table, ResolvedStyle style,
         double x, double y, double availableWidth, double availableHeight, bool allowSplit)
     {
@@ -58,8 +72,7 @@ public class TableRenderer
         var currentY = y;
         var borderPen = ResolveBorderPen(table.Borders, table.NoBorders);
         var heightUsed = 0d;
-        var renderedRows = new List<TableRow>();
-        var remainderRows = new List<TableRow>();
+        var renderedCount = table.Rows.Count;
 
         var headerHeight = table.ShowHeader ? MeasureHeaderHeight(gfx, table, columnWidths) : 0;
         if (table.ShowHeader && headerHeight > availableHeight)
@@ -81,14 +94,13 @@ public class TableRenderer
         for (var i = 0; i < table.Rows.Count; i++)
         {
             var row = table.Rows[i];
-            var rowHeight = MeasureDataRowHeight(gfx, table, row, columnWidths, style);
+            var layout = LayoutRow(gfx, table, row, columnWidths, style);
+            var rowHeight = layout.RowHeight;
             var remainingHeight = availableHeight - heightUsed;
 
             if (rowHeight > remainingHeight)
             {
-                remainderRows.Add(row.Clone());
-                for (var j = i + 1; j < table.Rows.Count; j++)
-                    remainderRows.Add(table.Rows[j].Clone());
+                renderedCount = i;
                 break;
             }
 
@@ -100,17 +112,18 @@ public class TableRenderer
                     new XSolidBrush(ColorParser.Parse(table.AlternateColor, XColor.FromArgb(245, 245, 245)));
 
             Recorder?.Record(row.Anchor, row.Link, new XRect(x, currentY, columnWidths.Sum(), rowHeight));
-            currentY += RenderDataRow(gfx, table, row, columnWidths, x, currentY, borderPen, rowBackground, style);
+            currentY += RenderDataRow(gfx, table, row, layout, columnWidths, x, currentY, borderPen, rowBackground);
             heightUsed += rowHeight;
-            renderedRows.Add(row.Clone());
         }
 
-        var renderedPart = renderedRows.Count > 0 || table.ShowHeader
-            ? table.CloneWithRows(renderedRows)
+        // The parts share their rows with this table: rendering never changes a row, so moving them is
+        // enough, and copying every remaining row on every page made long tables quadratic.
+        var renderedPart = renderedCount > 0 || table.ShowHeader
+            ? table.CloneWithRows(table.Rows.GetRange(0, renderedCount))
             : null;
 
-        var remainder = remainderRows.Count > 0
-            ? table.CloneWithRows(remainderRows)
+        var remainder = renderedCount < table.Rows.Count
+            ? table.CloneWithRows(table.Rows.GetRange(renderedCount, table.Rows.Count - renderedCount))
             : null;
 
         return new SplitRenderResult
@@ -160,18 +173,7 @@ public class TableRenderer
 
     private double MeasureHeaderHeight(XGraphics gfx, TableElement table, double[] columnWidths)
     {
-        var headerFont = new XFont(FontFamilies.Helvetica, PdfDefaults.TableHeaderFontSize, XFontStyle.Bold);
-        if (table.HeaderStyle != null)
-        {
-            var fontFamily = table.HeaderStyle.FontFamily ?? FontFamilies.Helvetica;
-            var fontSize = table.HeaderStyle.FontSize ?? PdfDefaults.TableHeaderFontSize;
-            var fontStyle = XFontStyle.Regular;
-            if (table.HeaderStyle.FontWeight?.Equals(FontWeights.Bold, StringComparison.OrdinalIgnoreCase) == true)
-                fontStyle |= XFontStyle.Bold;
-
-            headerFont = new XFont(fontFamily, fontSize, fontStyle);
-        }
-
+        var headerFont = HeaderFont(table);
         var lineHeight = headerFont.Height;
         var maxLines = 1;
         for (var i = 0; i < table.Columns.Count; i++)
@@ -183,6 +185,20 @@ public class TableRenderer
         }
 
         return lineHeight * maxLines + DefaultCellPadding * 2;
+    }
+
+    private XFont HeaderFont(TableElement table)
+    {
+        if (table.HeaderStyle == null)
+            return GetFont(FontFamilies.Helvetica, PdfDefaults.TableHeaderFontSize, XFontStyle.Bold);
+
+        var fontFamily = table.HeaderStyle.FontFamily ?? FontFamilies.Helvetica;
+        var fontSize = table.HeaderStyle.FontSize ?? PdfDefaults.TableHeaderFontSize;
+        var fontStyle = XFontStyle.Regular;
+        if (table.HeaderStyle.FontWeight?.Equals(FontWeights.Bold, StringComparison.OrdinalIgnoreCase) == true)
+            fontStyle |= XFontStyle.Bold;
+
+        return GetFont(fontFamily, fontSize, fontStyle);
     }
 
     private double MeasureRowsHeight(XGraphics gfx, TableElement table, double[] columnWidths, int start, int count,
@@ -197,33 +213,42 @@ public class TableRenderer
     private double MeasureDataRowHeight(XGraphics gfx, TableElement table, TableRow row, double[] columnWidths,
         ResolvedStyle? style = null)
     {
+        return LayoutRow(gfx, table, row, columnWidths, style).RowHeight;
+    }
+
+    /// <summary>The cells of a row laid out over their lines; measuring and drawing a row share it.</summary>
+    private sealed record RowLayout(List<CellLayout> Cells, double CellPadding, double ContentHeight)
+    {
+        public double RowHeight => ContentHeight + CellPadding * 2;
+    }
+
+    private RowLayout LayoutRow(XGraphics gfx, TableElement table, TableRow row, double[] columnWidths,
+        ResolvedStyle? style)
+    {
         var cellPadding = GetDataCellPadding(table);
-        var rowLineHeight = CellFont(table, row, null, style).Height;
         var cellCount = Math.Min(row.Cells.Count, table.Columns.Count);
-        var contentHeight = (double)rowLineHeight;
+        var cells = new List<CellLayout>(cellCount);
+        var contentHeight = (double)CellFont(table, row, null, style).Height;
 
         for (var i = 0; i < cellCount; i++)
-            contentHeight = Math.Max(contentHeight, LayoutCell(gfx, table, row, i, columnWidths[i], cellPadding, style).Height);
+        {
+            var cell = LayoutCell(gfx, table, row, i, columnWidths[i], cellPadding, style);
+            cells.Add(cell);
+            contentHeight = Math.Max(contentHeight, cell.Height);
+        }
 
-        return contentHeight + cellPadding * 2;
+        return new RowLayout(cells, cellPadding, contentHeight);
     }
 
     private double RenderHeaderRow(XGraphics gfx, TableElement table, double[] columnWidths, double x, double y,
         XPen? borderPen)
     {
-        var headerFont = new XFont(FontFamilies.Helvetica, PdfDefaults.TableHeaderFontSize, XFontStyle.Bold);
+        var headerFont = HeaderFont(table);
         var headerBrush = XBrushes.White;
         var headerBgColor = XColors.DarkGray;
 
         if (table.HeaderStyle != null)
         {
-            var fontFamily = table.HeaderStyle.FontFamily ?? FontFamilies.Helvetica;
-            var fontSize = table.HeaderStyle.FontSize ?? PdfDefaults.TableHeaderFontSize;
-            var fontStyle = XFontStyle.Regular;
-            if (table.HeaderStyle.FontWeight?.Equals(FontWeights.Bold, StringComparison.OrdinalIgnoreCase) == true)
-                fontStyle |= XFontStyle.Bold;
-
-            headerFont = new XFont(fontFamily, fontSize, fontStyle);
             headerBrush = new XSolidBrush(ColorParser.Parse(table.HeaderStyle.Color, XColors.White));
             headerBgColor = ColorParser.Parse(table.HeaderStyle.BackgroundColor, XColors.DarkGray);
         }
@@ -266,17 +291,14 @@ public class TableRenderer
         return rowHeight;
     }
 
-    private double RenderDataRow(XGraphics gfx, TableElement table, TableRow row, double[] columnWidths,
-        double x, double y, XPen? borderPen, XBrush? rowBackground, ResolvedStyle? style = null)
+    private double RenderDataRow(XGraphics gfx, TableElement table, TableRow row, RowLayout layout,
+        double[] columnWidths, double x, double y, XPen? borderPen, XBrush? rowBackground)
     {
-        var cellPadding = GetDataCellPadding(table);
-        var cellCount = Math.Min(row.Cells.Count, table.Columns.Count);
-        var cells = Enumerable.Range(0, cellCount)
-            .Select(i => LayoutCell(gfx, table, row, i, columnWidths[i], cellPadding, style))
-            .ToList();
-
-        var contentHeight = cells.Select(cell => cell.Height).Append((double)CellFont(table, row, null, style).Height).Max();
-        var rowHeight = contentHeight + cellPadding * 2;
+        var cellPadding = layout.CellPadding;
+        var cells = layout.Cells;
+        var cellCount = cells.Count;
+        var contentHeight = layout.ContentHeight;
+        var rowHeight = layout.RowHeight;
         var middle = string.Equals(table.VerticalAlignment, "middle", StringComparison.OrdinalIgnoreCase);
         var currentX = x;
 
@@ -474,12 +496,12 @@ public class TableRenderer
         public double Height => LineHeights.Sum();
     }
 
-    private static CellLayout LayoutCell(XGraphics gfx, TableElement table, TableRow row, int index, double columnWidth,
+    private CellLayout LayoutCell(XGraphics gfx, TableElement table, TableRow row, int index, double columnWidth,
         double cellPadding, ResolvedStyle? style)
     {
         var cellStyle = CellStyleAt(row, index);
         var font = CellFont(table, row, cellStyle, style);
-        var brush = new XSolidBrush(ColorParser.Parse(cellStyle?.TextColor ?? row.TextColor, XColors.Black));
+        var brush = GetBrush(cellStyle?.TextColor ?? row.TextColor);
         var textWidth = TextWidth(columnWidth, cellPadding, cellStyle);
 
         if (cellStyle?.Runs is { Count: > 0 } runs)
@@ -498,7 +520,7 @@ public class TableRenderer
     ///     The runs of a cell over lines: word by word, each word with the style of its run, a new line
     ///     where a run has a newline or the next word does not fit.
     /// </summary>
-    private static List<List<Segment>> WrapRuns(XGraphics gfx, IEnumerable<TextRun> runs, TableElement table,
+    private List<List<Segment>> WrapRuns(XGraphics gfx, IEnumerable<TextRun> runs, TableElement table,
         TableRow row, TableCellStyle cellStyle, ResolvedStyle? style, XBrush cellBrush, double maxWidth)
     {
         var lines = new List<List<Segment>> { new() };
@@ -506,11 +528,11 @@ public class TableRenderer
 
         foreach (var run in runs)
         {
-            var font = new XFont(style?.FontFamily ?? FontFamilies.Helvetica,
+            var font = GetFont(style?.FontFamily ?? FontFamilies.Helvetica,
                 run.FontSize ?? cellStyle.FontSize ?? table.DataFontSize ?? PdfDefaults.TableDataFontSize,
                 (run.IsBold ?? cellStyle.IsBold ?? row.IsBold ? XFontStyle.Bold : XFontStyle.Regular)
                 | (run.IsItalic == true ? XFontStyle.Italic : XFontStyle.Regular));
-            XBrush brush = run.Color != null ? new XSolidBrush(ColorParser.Parse(run.Color)) : cellBrush;
+            XBrush brush = run.Color != null ? GetBrush(run.Color) : cellBrush;
 
             if (run.BackgroundColor != null)
             {
@@ -558,12 +580,38 @@ public class TableRenderer
     }
 
     /// <summary>The font of a cell: bold when its style says so, otherwise when its row is bold.</summary>
-    private static XFont CellFont(TableElement table, TableRow row, TableCellStyle? cellStyle, ResolvedStyle? style)
+    private XFont CellFont(TableElement table, TableRow row, TableCellStyle? cellStyle, ResolvedStyle? style)
     {
         var bold = cellStyle?.IsBold ?? row.IsBold;
-        return new XFont(style?.FontFamily ?? FontFamilies.Helvetica,
+        return GetFont(style?.FontFamily ?? FontFamilies.Helvetica,
             cellStyle?.FontSize ?? table.DataFontSize ?? PdfDefaults.TableDataFontSize,
             bold ? XFontStyle.Bold : XFontStyle.Regular);
+    }
+
+    private readonly Dictionary<(string Family, double Size, XFontStyle Style), XFont> _fonts = new();
+    private readonly Dictionary<string, XSolidBrush> _brushes = new();
+    private XSolidBrush? _defaultTextBrush;
+
+    /// <summary>
+    ///     Fonts and brushes are made once per renderer (one generation) instead of once per cell;
+    ///     neither is changed after it is made.
+    /// </summary>
+    private XFont GetFont(string family, double size, XFontStyle style)
+    {
+        if (!_fonts.TryGetValue((family, size, style), out var font))
+            _fonts[(family, size, style)] = font = new XFont(family, size, style);
+        return font;
+    }
+
+    /// <summary>The brush of a text color; black when there is none.</summary>
+    private XSolidBrush GetBrush(string? color)
+    {
+        if (color == null)
+            return _defaultTextBrush ??= new XSolidBrush(XColors.Black);
+
+        if (!_brushes.TryGetValue(color, out var brush))
+            _brushes[color] = brush = new XSolidBrush(ColorParser.Parse(color, XColors.Black));
+        return brush;
     }
 
     /// <summary>The width the text of a cell wraps in; a badge keeps room for its padding.</summary>
